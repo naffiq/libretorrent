@@ -39,6 +39,14 @@
 
 </div>
 
+## 🎬 About this fork
+
+This is a fork of [LibreTorrent](https://gitlab.com/proninyaroslav/libretorrent) that opens media files in VLC while they are still downloading:
+
+* a play button next to every video and audio file; a tap on such a file does the same
+* the pieces near the playback position are downloaded first, also after a seek
+* a downloaded file is opened from the storage, any other player can be chosen if VLC isn't installed
+
 ## 📋 Features
 
 **[Note for Android 12+]**: Google Play version doesn't have permission to access all files, use another version (F-Droid or direct APK).
