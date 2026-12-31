@@ -138,6 +138,7 @@ public class WatchFileTest {
 
         var seed = new SessionManager(false);
         var intentRef = new AtomicReference<Intent>();
+        boolean monitorAdded = false;
         var monitor = new Instrumentation.ActivityMonitor() {
             @Override
             public Instrumentation.ActivityResult onStartActivity(Intent intent) {
@@ -186,6 +187,7 @@ public class WatchFileTest {
                 });
 
                 instrumentation.addMonitor(monitor);
+                monitorAdded = true;
                 scenario.onActivity(activity -> assertTrue(watchButton(activity, movieName).performClick()));
                 await("player", () -> intentRef.get() != null);
                 Intent intent = intentRef.get();
@@ -221,8 +223,13 @@ public class WatchFileTest {
                         SystemClock.sleep(2000);
                     }
                 }
+            } catch (Throwable e) {
+                Log.e(TAG, "Test failed", e);
+                throw e;
             } finally {
-                instrumentation.removeMonitor(monitor);
+                if (monitorAdded) {
+                    instrumentation.removeMonitor(monitor);
+                }
                 engine.deleteTorrents(List.of(id), false);
                 await("torrent deletion", () -> repo.getTorrentById(id) == null);
             }
