@@ -203,6 +203,27 @@ public class WatchFileTest {
                         handle.filePriorities()[movieIndex].swig() == Priority.DEFAULT.value());
                 handle.swig().connect_peer(new TcpEndpoint("127.0.0.1", SEED_PORT).swig());
 
+                try {
+                    Log.i(TAG, "JNA " + com.sun.jna.Native.VERSION + " " + new com.sun.jna.Memory(4).getByteArray(0, 4).length);
+                } catch (Throwable e) {
+                    Log.e(TAG, "JNA failed", e);
+                }
+                new Thread(() -> {
+                    for (int n = 0; n < 3; n++) {
+                        SystemClock.sleep(6000);
+                        Log.i(TAG, "DUMP progress " + handle.status(true).progress() + " state " + handle.status(true).state()
+                                + " flags " + handle.status(true).flags().to_int() + " peers " + handle.status(true).numPeers()
+                                + " queue " + handle.getDownloadQueue().size() + " last piece " + handle.havePiece(info.numPieces() - 2)
+                                + " prio " + Arrays.toString(handle.piecePriorities()));
+                        for (var t : Thread.getAllStackTraces().entrySet()) {
+                            String st = Arrays.toString(t.getValue());
+                            if (st.contains("libretorrent") || st.contains("nanohttpd") || st.contains("libtorrent4j")) {
+                                Log.i(TAG, "DUMP " + t.getKey().getName() + " " + t.getKey().getState() + " " + (st.length() > 900 ? st.substring(0, 900) : st));
+                            }
+                        }
+                    }
+                }).start();
+
                 if (media == null) {
                     var url = new URL(intent.getData().toString());
                     long size = movie.length();

@@ -158,6 +158,7 @@ dependencies {
     testImplementation libs.jna
     androidTestImplementation libs.ext.junit
     androidTestImplementation libs.rules
+    androidTestImplementation variantOf(libs.jna) { artifactType("aar") }
     androidTestImplementation libs.room.testing
     testAnnotationProcessor libs.auto.service
 
