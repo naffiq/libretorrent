@@ -1595,7 +1595,6 @@ class TorrentDownloadImpl implements TorrentDownload {
         @Override
         public void setDeadline(int piece, int deadlineMs) {
             if (!operationNotAllowed()) {
-                th.piecePriority(piece, org.libtorrent4j.Priority.TOP_PRIORITY);
                 th.setPieceDeadline(piece, deadlineMs);
             }
         }
@@ -1604,6 +1603,13 @@ class TorrentDownloadImpl implements TorrentDownload {
         public void resetDeadline(int piece) {
             if (!operationNotAllowed()) {
                 th.resetPieceDeadline(piece);
+            }
+        }
+
+        @Override
+        public void clearDeadlines() {
+            if (!operationNotAllowed()) {
+                th.clearPieceDeadlines();
             }
         }
     }

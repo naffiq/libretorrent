@@ -44,11 +44,51 @@ public class StreamPieceSchedulerTest {
     @Test
     public void windowStartsAtPositionAndIncludesTail() {
         scheduler.moveTo("a", stream, 10);
-        assertEquals(Set.of(10, 11, 12, 13, 14, 108, 109), control.deadlines.keySet());
-        for (int p : control.deadlines.keySet()) {
-            assertTrue(control.deadlines.get(10) <= control.deadlines.get(p));
+        assertEquals(Set.of(10, 11, 12, 13, 14, 109), control.deadlines.keySet());
+        assertInOrder(10, 11, 109, 12, 13, 14);
+    }
+
+    @Test
+    public void tailIsKeptUntilDownloaded() {
+        scheduler.moveTo("a", stream, 10);
+        control.finish(10);
+        scheduler.moveTo("a", stream, 11);
+        assertTrue(control.deadlines.containsKey(109));
+        control.finish(109);
+        scheduler.moveTo("a", stream, 12);
+        assertFalse(control.deadlines.containsKey(109));
+    }
+
+    @Test
+    public void newReaderDropsRequestsInFlight() {
+        scheduler.moveTo("a", stream, 20);
+        assertEquals(1, control.clearCount);
+        scheduler.moveTo("a", stream, 21);
+        assertEquals(1, control.clearCount);
+        scheduler.moveTo("b", stream, 60);
+        assertEquals(2, control.clearCount);
+        /* The first reader isn't forgotten, but it waits */
+        assertInOrder(60, 21);
+        assertEquals(10, control.deadlines.size());
+    }
+
+    @Test
+    public void priorityGrowsWhenReaderComesCloser() {
+        scheduler.moveTo("a", stream, 20);
+        assertEquals(TOP, control.getPriority(20));
+        int priority = control.getPriority(24);
+        assertTrue(priority < TOP && priority > NORMAL);
+        for (int p = 20; p < 23; p++) {
+            control.finish(p);
         }
-        assertTrue(control.deadlines.get(109) < control.deadlines.get(12));
+        scheduler.moveTo("a", stream, 23);
+        assertEquals(TOP, control.getPriority(24));
+    }
+
+    private void assertInOrder(int... pieces) {
+        for (int i = 1; i < pieces.length; i++) {
+            assertTrue(control.deadlines.get(pieces[i - 1]) < control.deadlines.get(pieces[i]));
+        }
     }
 
     @Test
@@ -131,6 +171,7 @@ public class StreamPieceSchedulerTest {
         final Set<Integer> have = new HashSet<>();
         final Map<Integer, Integer> priorities = new HashMap<>();
         final Map<Integer, Integer> deadlines = new TreeMap<>();
+        int clearCount;
 
         /* libtorrent forgets the deadline of a downloaded piece */
         void finish(int piece) {
@@ -155,6 +196,7 @@ public class StreamPieceSchedulerTest {
 
         @Override
         public void setDeadline(int piece, int deadlineMs) {
+            /* As libtorrent does */
             priorities.put(piece, TOP);
             deadlines.put(piece, deadlineMs);
         }
@@ -162,6 +204,12 @@ public class StreamPieceSchedulerTest {
         @Override
         public void resetDeadline(int piece) {
             deadlines.remove(piece);
+        }
+
+        @Override
+        public void clearDeadlines() {
+            clearCount++;
+            deadlines.clear();
         }
     }
 }
