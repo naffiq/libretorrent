@@ -211,15 +211,15 @@ public class WatchFileTest {
                     Log.e(TAG, "JNA failed", e);
                 }
                 new Thread(() -> {
-                    for (int n = 0; n < 3; n++) {
+                    for (int n = 0; n < 12; n++) {
                         SystemClock.sleep(6000);
                         Log.i(TAG, "DUMP progress " + handle.status(true).progress() + " state " + handle.status(true).state()
                                 + " flags " + handle.status(true).flags().to_int() + " peers " + handle.status(true).numPeers()
                                 + " queue " + handle.getDownloadQueue().size() + " last piece " + handle.havePiece(info.numPieces() - 2)
-                                + " prio " + Arrays.toString(handle.piecePriorities()));
+                                );
                         for (var t : Thread.getAllStackTraces().entrySet()) {
                             String st = Arrays.toString(t.getValue());
-                            if (st.contains("libretorrent") || st.contains("nanohttpd") || st.contains("libtorrent4j")) {
+                            if (t.getKey().getName().contains("NanoHttpd Request")) {
                                 Log.i(TAG, "DUMP " + t.getKey().getName() + " " + t.getKey().getState() + " " + (st.length() > 900 ? st.substring(0, 900) : st));
                             }
                         }
