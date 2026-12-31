@@ -193,6 +193,7 @@ public class WatchFileTest {
                 assertEquals("video/*", intent.getType());
                 assertEquals(movieName, intent.getStringExtra("title"));
                 assertNotNull(intent.getData());
+                Log.i(TAG, "url " + intent.getData());
 
                 await("resumed torrent", () -> !session.getTask(id).isPaused());
                 int movieIndex = fileIndex(info, movieName);
