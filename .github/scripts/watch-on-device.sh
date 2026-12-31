@@ -12,7 +12,7 @@ adb install -r app/build/outputs/apk/androidTest/base/debug/*.apk
 adb shell appops set --uid $APP MANAGE_EXTERNAL_STORAGE allow
 adb logcat -c
 
-adb shell am instrument -w -e class $CLASS $RUNNER | tee result.txt
+for k in 1 2 3 4; do adb shell am instrument -w -e class $CLASS $RUNNER | tee result.txt | grep -E "^OK|FAIL|Tests run"; done
 adb logcat -d -s WatchFileTest:I TorrentStreamServer:V TorrentEngine:V TorrentSessionImpl:V TorrentDownload:V | tail -80
 grep -q "^OK (1 test)" result.txt || true
 
@@ -35,9 +35,13 @@ for m in re.finditer(r'<node [^>]*>',x):
         a=list(map(int,re.findall(r'\d+',re.search(r'bounds=\"([^\"]+)\"',n).group(1)))); open('tap','w').write(f'{(a[0]+a[2])//2} {(a[1]+a[3])//2}'); break
 " ; [ -f tap ] && { echo "TAP $(cat tap)"; adb shell input tap $(cat tap); rm tap; }
   fi
-  if [ $i = 14 ]; then
-    U=$(adb logcat -d -s WatchFileTest:I | grep -oE 'http://127[^ ]+' | tail -1 | tr -d '\r'); echo "SEEK to 110 s: $U"
-    adb shell "am start -a android.intent.action.VIEW -t 'video/*' -d '$U' --el position 110000 --ez from_start false -p org.videolan.vlc" || true
+  if [ $i = 14 ] || [ $i = 19 ]; then
+    echo "SWIPE to seek"; [ $i = 14 ] && adb shell input swipe 60 200 300 200 400 || adb shell input swipe 260 200 160 200 400
+  fi
+  if [ $i -ge 13 ]; then
+    adb shell input tap 160 200; adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb pull /sdcard/u.xml u.xml >/dev/null 2>&1; python3 -c "
+import re
+x=open('u.xml').read(); print('PLAYER:',[t for t in re.findall(r'(?:text|content-desc)=\"([^\"]+)\"',x) if re.search(r'[0-9]:[0-9]|movie',t)][:8])" || true
   fi
   if [ $i = 12 ]; then adb exec-out screencap -p > s.png; python3 -c "
 import subprocess
