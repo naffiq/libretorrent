@@ -19,3 +19,8 @@
 -keep class org.libtorrent4j.swig.libtorrent_jni {*;}
 -keep class org.proninyaroslav.libretorrent.** {*;}
 -keep class org.nanohttpd.** {*;}
+
+# JNA, its native code accesses the classes by name
+-dontwarn java.awt.*
+-keep class com.sun.jna.* { *; }
+-keepclassmembers class * extends com.sun.jna.* { public *; }
