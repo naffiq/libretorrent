@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/card"
     style="@style/App.Components.ListItem"
@@ -71,6 +72,17 @@
                 android:layout_height="wrap_content"
                 tools:text="Normal • 1 Mb/2 Mb • 50% • Availability: 100.0%" />
         </LinearLayout>
+
+        <Button
+            android:id="@+id/watch"
+            style="?attr/materialIconButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
+            android:contentDescription="@string/watch_in_vlc"
+            android:visibility="gone"
+            app:icon="@drawable/ic_play_arrow_24px"
+            tools:visibility="visible" />
 
         <CheckBox
             android:id="@+id/priority"

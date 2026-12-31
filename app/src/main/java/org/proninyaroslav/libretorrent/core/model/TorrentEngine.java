@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2019-2025 Yaroslav Pronin <proninyaroslav@mail.ru>
  * Copyright (C) 2026 Yaroslav Pronin <proninyaroslav@gmail.com>
+ * Copyright (C) 2026 naffiq (github.com/naffiq)
  *
  * This file is part of LibreTorrent.
  *
@@ -440,6 +441,19 @@ public class TorrentEngine {
 
                 }).subscribeOn(Schedulers.io())
                 .subscribe());
+    }
+
+    /*
+     * Nothing is downloaded for a stream while the torrent is paused
+     */
+    public void resumeForStreaming(@NonNull String id) {
+        disposables.add(Completable.fromRunnable(() -> {
+                    TorrentDownload task = session.getTask(id);
+                    if (task != null && task.isPaused())
+                        task.resumeManually();
+
+                }).subscribeOn(Schedulers.io())
+                .subscribe(() -> {}, (e) -> Log.e(TAG, Log.getStackTraceString(e))));
     }
 
     public void forceRecheckTorrents(@NonNull List<String> ids) {
@@ -1008,9 +1022,20 @@ public class TorrentEngine {
         String hostname = pref.streamingHostname();
         int port = pref.streamingPort();
 
-        torrentStreamServer = new TorrentStreamServer(hostname, port);
+        torrentStreamServer = new TorrentStreamServer(hostname, port, new TorrentStreamServer.Source() {
+            @Override
+            public TorrentStream getStream(@NonNull String torrentId, int fileIndex) {
+                return TorrentEngine.this.getStream(torrentId, fileIndex);
+            }
+
+            @NonNull
+            @Override
+            public TorrentInputStream open(@NonNull TorrentStream stream) {
+                return getTorrentInputStream(stream);
+            }
+        });
         try {
-            torrentStreamServer.start(appContext);
+            torrentStreamServer.start();
 
         } catch (IOException e) {
             Log.e(TAG, Log.getStackTraceString(e));

@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2026 Yaroslav Pronin <proninyaroslav@gmail.com>
  * Copyright (C) 2016-2025 Yaroslav Pronin <proninyaroslav@mail.ru>
+ * Copyright (C) 2026 naffiq (github.com/naffiq)
  *
  * This file is part of LibreTorrent.
  *
@@ -74,6 +75,7 @@ import org.proninyaroslav.libretorrent.core.model.data.TrackerInfo;
 import org.proninyaroslav.libretorrent.core.model.data.entity.FastResume;
 import org.proninyaroslav.libretorrent.core.model.data.entity.Torrent;
 import org.proninyaroslav.libretorrent.core.model.data.metainfo.TorrentMetaInfo;
+import org.proninyaroslav.libretorrent.core.model.stream.StreamPieceScheduler;
 import org.proninyaroslav.libretorrent.core.model.stream.TorrentStream;
 import org.proninyaroslav.libretorrent.core.storage.TorrentRepository;
 import org.proninyaroslav.libretorrent.core.system.FileSystemFacade;
@@ -103,9 +105,6 @@ class TorrentDownloadImpl implements TorrentDownload {
     private static final long SAVE_RESUME_SYNC_TIME = 10000; /* ms */
     private static final long CRITICAL_WORK_WAIT_TIMEOUT = 30000; /* ms */
     private static final double MAX_RATIO = 9999.;
-    /* For streaming */
-    private final static int PRELOAD_PIECES_COUNT = 5;
-    private static final int DEFAULT_PIECE_DEADLINE = 1000; /* ms */
 
     private static final int[] INNER_LISTENER_TYPES = new int[]{
             AlertType.STATE_CHANGED.swig(),
@@ -143,6 +142,8 @@ class TorrentDownloadImpl implements TorrentDownload {
     private long savedDownload;
     private final AtomicReference<String> name;
     private final TorrentCriticalWork criticalWork = new TorrentCriticalWork();
+    private final StreamPieceScheduler streamScheduler =
+            new StreamPieceScheduler(new StreamPieceControl());
     private boolean autoManaged;
     private boolean recheckWhilePaused;
     private boolean autoPausedRecheck;
@@ -1561,40 +1562,48 @@ class TorrentDownloadImpl implements TorrentDownload {
         th.readPiece(pieceIndex);
     }
 
-    /*
-     * Set the bytes of the selected file that you're interested in
-     * the piece of that specific offset is selected and that piece plus the 1 preceding and the 3 after it.
-     * These pieces will then be prioritised, which results in continuing the sequential download after that piece
-     */
+    @Override
+    public void setStreamPosition(@NonNull Object reader, @NonNull TorrentStream stream, int piece) {
+        streamScheduler.moveTo(reader, stream, piece);
+    }
 
     @Override
-    public void setInterestedPieces(@NonNull TorrentStream stream, int startPiece, int numPieces) {
-        if (startPiece < 0 || numPieces < 0)
-            return;
+    public void releaseStreamReader(@NonNull Object reader) {
+        streamScheduler.release(reader);
+    }
 
-        for (int i = 0; i < numPieces; i++) {
-            int piece = startPiece + i;
-            if (piece > stream.lastFilePiece)
-                break;
+    private final class StreamPieceControl implements StreamPieceScheduler.PieceControl {
+        @Override
+        public boolean havePiece(int piece) {
+            return TorrentDownloadImpl.this.havePiece(piece);
+        }
 
-            if (i + 1 == numPieces) {
-                int preloadPieces = PRELOAD_PIECES_COUNT;
-                for (int p = piece; p <= stream.lastFilePiece; p++) {
-                    /* Set max priority to first found piece that is not confirmed finished */
-                    if (!operationNotAllowed() && !th.havePiece(p)) {
-                        th.piecePriority(p, org.libtorrent4j.Priority.TOP_PRIORITY);
-                        th.setPieceDeadline(p, DEFAULT_PIECE_DEADLINE);
-                        preloadPieces--;
-                        if (preloadPieces == 0)
-                            break;
-                    }
-                }
+        @Override
+        public int getPriority(int piece) {
+            return (operationNotAllowed()
+                    ? org.libtorrent4j.Priority.DEFAULT
+                    : th.piecePriority(piece)).swig();
+        }
 
-            } else {
-                if (!operationNotAllowed() && !th.havePiece(piece)) {
-                    th.piecePriority(piece, org.libtorrent4j.Priority.TOP_PRIORITY);
-                    th.setPieceDeadline(piece, DEFAULT_PIECE_DEADLINE);
-                }
+        @Override
+        public void setPriority(int piece, int priority) {
+            if (!operationNotAllowed()) {
+                th.piecePriority(piece, org.libtorrent4j.Priority.fromSwig(priority));
+            }
+        }
+
+        @Override
+        public void setDeadline(int piece, int deadlineMs) {
+            if (!operationNotAllowed()) {
+                th.piecePriority(piece, org.libtorrent4j.Priority.TOP_PRIORITY);
+                th.setPieceDeadline(piece, deadlineMs);
+            }
+        }
+
+        @Override
+        public void resetDeadline(int piece) {
+            if (!operationNotAllowed()) {
+                th.resetPieceDeadline(piece);
             }
         }
     }

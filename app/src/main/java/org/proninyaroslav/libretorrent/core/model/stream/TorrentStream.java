@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2018 Yaroslav Pronin <proninyaroslav@mail.ru>
+ * Copyright (C) 2026 naffiq (github.com/naffiq)
  *
  * This file is part of LibreTorrent.
  *
@@ -65,9 +66,18 @@ public class TorrentStream implements Parcelable
         pieceLength = source.readInt();
     }
 
-    public int bytesToPieceIndex(long bytes)
+    /*
+     * Index of the piece that contains the given position of the file
+     */
+
+    public int pieceAt(long filePos)
     {
-        return firstFilePiece + (int)(bytes / pieceLength);
+        return (int)((fileOffset + filePos) / pieceLength);
+    }
+
+    public int offsetInPiece(long filePos)
+    {
+        return (int)((fileOffset + filePos) % pieceLength);
     }
 
     @Override

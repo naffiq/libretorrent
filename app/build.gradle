@@ -121,6 +121,8 @@ android {
     testOptions {
         unitTests {
             includeAndroidResources = true
+            // android.util.Log in the classes under test
+            returnDefaultValues = true
         }
     }
 

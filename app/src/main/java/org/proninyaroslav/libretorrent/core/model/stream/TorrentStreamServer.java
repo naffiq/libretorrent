@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2018-2025 Yaroslav Pronin <proninyaroslav@mail.ru>
+ * Copyright (C) 2026 naffiq (github.com/naffiq)
  *
  * This file is part of LibreTorrent.
  *
@@ -27,15 +28,17 @@ import static org.nanohttpd.NanoHTTPD.Response.Status.OK;
 import static org.nanohttpd.NanoHTTPD.Response.Status.PARTIAL_CONTENT;
 import static org.nanohttpd.NanoHTTPD.Response.Status.RANGE_NOT_SATISFIABLE;
 
-import android.content.Context;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import org.nanohttpd.NanoHTTPD;
-import org.proninyaroslav.libretorrent.core.model.TorrentEngine;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.HashMap;
@@ -62,16 +65,27 @@ public class TorrentStreamServer extends NanoHTTPD {
         DLNA_FILE_TYPES.put("mkv", new DLNAFileType("mkv", "video/x-matroska", "DLNA.ORG_PN=AVC_MKV_MP_HD_AC3;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000", "Streaming"));
     }
 
-    private TorrentEngine engine;
+    private static final String STREAM_PATH = "/stream";
 
-    public TorrentStreamServer(@NonNull String host, int port) {
-        super(host, port);
+    public interface Source {
+        @Nullable
+        TorrentStream getStream(@NonNull String torrentId, int fileIndex);
+
+        @NonNull
+        TorrentInputStream open(@NonNull TorrentStream stream);
     }
 
-    public void start(@NonNull Context appContext) throws IOException {
-        Log.i(TAG, "Start " + TAG);
+    private final Source source;
 
-        engine = TorrentEngine.getInstance(appContext);
+    public TorrentStreamServer(@NonNull String host, int port, @NonNull Source source) {
+        super(host, port);
+
+        this.source = source;
+    }
+
+    @Override
+    public void start() throws IOException {
+        Log.i(TAG, "Start " + TAG);
 
         super.start();
     }
@@ -84,20 +98,22 @@ public class TorrentStreamServer extends NanoHTTPD {
     }
 
     /*
-     * URL format: http://'hostname':'port'/stream?file='file_index'&torrent='torrent_hash'
+     * URL format: http://'hostname':'port'/stream/'file_name'?file='file_index'&torrent='torrent_hash'
+     * The file name is optional, players use it as a title and to guess the format.
      */
 
     public static String makeStreamUrl(@NonNull String hostname, int port,
-                                       @NonNull String torrentId, int fileIndex) {
+                                       @NonNull String torrentId, int fileIndex,
+                                       @Nullable String fileName) {
         try {
             return new URI("http", null, hostname, port,
-                    "/stream",
-                    String.format(Locale.getDefault(),
+                    fileName == null ? STREAM_PATH : STREAM_PATH + "/" + fileName,
+                    String.format(Locale.ROOT,
                             "file=%d&torrent=%s",
                             fileIndex,
                             torrentId),
                     null)
-                    .toString();
+                    .toASCIIString();
         } catch (URISyntaxException e) {
             return null;
         }
@@ -106,21 +122,19 @@ public class TorrentStreamServer extends NanoHTTPD {
     @Override
     public Response serve(IHTTPSession session) {
         String uri = session.getUri();
-        String extension = uri.substring(uri.lastIndexOf('.') + 1);
+        String extension = uri.substring(uri.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         DLNAFileType fileType = DLNA_FILE_TYPES.get(extension);
 
         Response res = handleTorrent(session);
-        if (fileType != null)
+        if (fileType != null && (res.getStatus() == OK || res.getStatus() == PARTIAL_CONTENT))
             fileType.setHeaders(res);
 
         return res;
     }
 
     public Response handleTorrent(IHTTPSession httpSession) {
-        if (engine == null)
-            return newFixedLengthResponse(NOT_FOUND, "", "");
-
-        if (!httpSession.getUri().equals("/stream"))
+        String uri = httpSession.getUri();
+        if (!uri.equals(STREAM_PATH) && !uri.startsWith(STREAM_PATH + "/"))
             return newFixedLengthResponse(BAD_REQUEST, "", "");
 
         Map<String, String> params = httpSession.getParms();
@@ -133,7 +147,7 @@ public class TorrentStreamServer extends NanoHTTPD {
         TorrentStream stream;
         try {
             fileIndex = Integer.parseInt(Objects.requireNonNull(params.get("file")));
-            stream = engine.getStream(torrentId, fileIndex);
+            stream = source.getStream(torrentId, fileIndex);
             if (stream == null)
                 return newFixedLengthResponse(NOT_FOUND, "", "");
 
@@ -143,25 +157,16 @@ public class TorrentStreamServer extends NanoHTTPD {
 
         Map<String, String> header = httpSession.getHeaders();
         try {
-            Response res;
             String etag = stream.id;
-            long startFrom = 0;
-            long endAt = -1;
-            String range = header.get("range");
+            long fileSize = stream.fileSize;
+            var range = ByteRange.parse(header.get("range"), fileSize);
 
-            if (range != null) {
-                if (range.startsWith("bytes=")) {
-                    range = range.substring("bytes=".length());
-                    int minus = range.indexOf('-');
-                    try {
-                        if (minus > 0) {
-                            startFrom = Long.parseLong(range.substring(0, minus));
-                            endAt = Long.parseLong(range.substring(minus + 1));
-                        }
-                    } catch (NumberFormatException ignored) {
+            String ifNoneMatch = header.get("if-none-match");
+            if (ifNoneMatch != null && ("*".equals(ifNoneMatch) || ifNoneMatch.equals(etag))) {
+                Response res = newFixedLengthResponse(NOT_MODIFIED, MIME_OCTET_STREAM, "");
+                res.addHeader("ETag", etag);
 
-                    }
-                }
+                return res;
             }
 
             /*
@@ -169,79 +174,20 @@ public class TorrentStreamServer extends NanoHTTPD {
              * should ignore the range request
              */
             String ifRange = header.get("if-range");
-            boolean headerIfRangeMissingOrMatching = (ifRange == null || etag.equals(ifRange));
+            if (range == null || ifRange != null && !etag.equals(ifRange))
+                return makeFileResponse(httpSession, stream, OK, new ByteRange(0, fileSize - 1));
 
-            String ifNoneMatch = header.get("if-none-match");
-            boolean headerIfNoneMatchPresentAndMatching = ifNoneMatch != null &&
-                    ("*".equals(ifNoneMatch) || ifNoneMatch.equals(etag));
+            if (!range.isSatisfiable(fileSize)) {
+                Response res = newFixedLengthResponse(RANGE_NOT_SATISFIABLE,
+                        NanoHTTPD.MIME_PLAINTEXT, "");
+                res.addHeader("Content-Range", "bytes */" + fileSize);
+                res.addHeader("ETag", etag);
 
-            if (headerIfRangeMissingOrMatching && range != null &&
-                    startFrom >= 0 && startFrom < stream.fileSize) {
-                /*
-                 * Range request that matches current etag
-                 * and the startFrom of the range is satisfiable
-                 */
-                if (headerIfNoneMatchPresentAndMatching) {
-                    /*
-                     * Range request that matches current etag
-                     * and the startFrom of the range is satisfiable
-                     * would return range from file respond with not-modified
-                     */
-                    res = newFixedLengthResponse(NOT_MODIFIED, MIME_OCTET_STREAM, "");
-                    res.addHeader("ETag", etag);
-
-                } else {
-                    if (endAt < 0)
-                        endAt = stream.fileSize - 1;
-                    long newLen = endAt - startFrom + 1;
-                    if (newLen < 0)
-                        newLen = 0;
-
-                    TorrentInputStream is = engine.getTorrentInputStream(stream);
-                    is.skip(startFrom);
-
-                    res = newFixedLengthResponse(PARTIAL_CONTENT, MIME_OCTET_STREAM, is, newLen);
-                    res.addHeader("Accept-Ranges", "bytes");
-                    res.addHeader("Content-Length", "" + newLen);
-                    res.addHeader("Content-Range", "bytes " + startFrom + "-" + endAt + "/" + stream.fileSize);
-                    res.addHeader("ETag", etag);
-                    res.addHeader("Content-Disposition", "inline; filename=" + stream.id);
-                }
-            } else {
-                if (headerIfRangeMissingOrMatching && range != null && startFrom >= stream.fileSize) {
-                    /*
-                     * Return the size of the file
-                     * 4xx responses are not trumped by if-none-match
-                     */
-                    res = newFixedLengthResponse(RANGE_NOT_SATISFIABLE, NanoHTTPD.MIME_PLAINTEXT, "");
-                    res.addHeader("Content-Range", "bytes */" + stream.fileSize);
-                    res.addHeader("ETag", etag);
-
-                } else if (range == null && headerIfNoneMatchPresentAndMatching) {
-                    /*
-                     * Full-file-fetch request would return entire file
-                     * respond with not-modified
-                     */
-                    res = newFixedLengthResponse(NOT_MODIFIED, MIME_OCTET_STREAM, "");
-                    res.addHeader("ETag", etag);
-
-                } else if (!headerIfRangeMissingOrMatching && headerIfNoneMatchPresentAndMatching) {
-                    /*
-                     * Range request that doesn't match current etag
-                     * would return entire (different) file respond with not-modified
-                     */
-                    res = newFixedLengthResponse(NOT_MODIFIED, MIME_OCTET_STREAM, "");
-                    res.addHeader("ETag", etag);
-
-                } else {
-                    TorrentInputStream is = engine.getTorrentInputStream(stream);
-                    res = newFixedLengthResponse(OK, MIME_OCTET_STREAM, is, stream.fileSize);
-                    res.addHeader("Accept-Ranges", "bytes");
-                    res.addHeader("Content-Length", "" + stream.fileSize);
-                    res.addHeader("ETag", etag);
-                    res.addHeader("Content-Disposition", "inline; filename=" + stream.id);
-                }
+                return res;
             }
+
+            Response res = makeFileResponse(httpSession, stream, PARTIAL_CONTENT, range);
+            res.addHeader("Content-Range", range.contentRange(fileSize));
 
             return res;
         } catch (Throwable e) {
@@ -249,6 +195,56 @@ public class TorrentStreamServer extends NanoHTTPD {
 
             return newFixedLengthResponse(FORBIDDEN, NanoHTTPD.MIME_PLAINTEXT, "Forbidden");
         }
+    }
+
+    private Response makeFileResponse(IHTTPSession httpSession, TorrentStream stream,
+                                      Response.Status status, ByteRange range) {
+        InputStream is;
+        if (httpSession.getMethod() == Method.HEAD) {
+            is = new ByteArrayInputStream(new byte[0]);
+        } else {
+            TorrentInputStream torrentStream = source.open(stream);
+            torrentStream.skip(range.start());
+            closeOnDisconnect(httpSession.getInputStream(), torrentStream);
+            is = torrentStream;
+        }
+
+        Response res = newFixedLengthResponse(status, MIME_OCTET_STREAM, is, range.length());
+        res.addHeader("Accept-Ranges", "bytes");
+        res.addHeader("Content-Length", "" + range.length());
+        res.addHeader("ETag", stream.id);
+        res.addHeader("Content-Disposition", "inline; filename=" + stream.id);
+        /*
+         * If the torrent is stopped in the middle of the response, closing
+         * the connection is the only way to tell the client about it
+         */
+        res.addHeader("Connection", "close");
+
+        return res;
+    }
+
+    /*
+     * On a seek the player drops the connection and opens a new one. The thread of the old
+     * connection may wait for a piece at this time and won't notice it until the next write,
+     * so its pieces would still compete with the ones the player really needs.
+     * The client sends nothing after the request, so the end of its data means a disconnect.
+     */
+    private void closeOnDisconnect(InputStream client, TorrentInputStream stream) {
+        var thread = new Thread(() -> {
+            while (true) {
+                try {
+                    if (client.read() < 0)
+                        break;
+                } catch (SocketTimeoutException e) {
+                    /* Still connected */
+                } catch (IOException e) {
+                    break;
+                }
+            }
+            stream.close();
+        }, TAG + " disconnect watcher");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     record DLNAFileType(String extension, String mimeType, String dlnaContentFeatures,

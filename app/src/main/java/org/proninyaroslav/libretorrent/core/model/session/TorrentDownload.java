@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2016-2022 Yaroslav Pronin <proninyaroslav@mail.ru>
+ * Copyright (C) 2026 naffiq (github.com/naffiq)
  *
  * This file is part of LibreTorrent.
  *
@@ -179,7 +180,13 @@ public interface TorrentDownload
 
     void readPiece(int pieceIndex);
 
-    void setInterestedPieces(@NonNull TorrentStream stream, int startPiece, int numPieces);
+    /*
+     * Download the pieces after this position first, as long as this reader needs them
+     */
+
+    void setStreamPosition(@NonNull Object reader, @NonNull TorrentStream stream, int piece);
+
+    void releaseStreamReader(@NonNull Object reader);
 
     TorrentStream getStream(int fileIndex);
 

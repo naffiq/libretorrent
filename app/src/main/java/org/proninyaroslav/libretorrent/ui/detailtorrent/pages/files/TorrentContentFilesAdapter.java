@@ -2,6 +2,7 @@
  * Copyright (C) 2016-2025 Yaroslav Pronin <proninyaroslav@mail.ru>
  * Copyright (C) 2026 Yaroslav Pronin <proninyaroslav@gmail.com>
  * Copyright (C) 2026 Andrey Makoldin <avlaaak@gmail.com>
+ * Copyright (C) 2026 naffiq (github.com/naffiq)
  *
  * This file is part of LibreTorrent.
  *
@@ -39,6 +40,7 @@ import org.proninyaroslav.libretorrent.R;
 import org.proninyaroslav.libretorrent.core.model.filetree.FilePriority;
 import org.proninyaroslav.libretorrent.core.model.filetree.TorrentContentFileTree;
 import org.proninyaroslav.libretorrent.core.utils.BindingAdapterUtils;
+import org.proninyaroslav.libretorrent.core.utils.MediaFileType;
 import org.proninyaroslav.libretorrent.databinding.ItemTorrentContentFileBinding;
 import org.proninyaroslav.libretorrent.ui.Selectable;
 import org.proninyaroslav.libretorrent.ui.TvNavigation;
@@ -154,6 +156,14 @@ public class TorrentContentFilesAdapter extends ListAdapter<TorrentContentFileIt
                 }
             });
 
+            boolean isMedia = item.isFile && MediaFileType.of(item.name) != null;
+            binding.watch.setVisibility(isMedia ? View.VISIBLE : View.GONE);
+            binding.watch.setOnClickListener((v) -> {
+                if (listener != null) {
+                    listener.onWatchClicked(item);
+                }
+            });
+
             binding.name.setText(item.name);
 
             if (item.path == null || item.path.isEmpty()) {
@@ -235,6 +245,8 @@ public class TorrentContentFilesAdapter extends ListAdapter<TorrentContentFileIt
         void onItemClicked(@NonNull TorrentContentFileItem item);
 
         void onItemCheckedChanged(@NonNull TorrentContentFileItem item, boolean selected);
+
+        void onWatchClicked(@NonNull TorrentContentFileItem item);
     }
 
     /*

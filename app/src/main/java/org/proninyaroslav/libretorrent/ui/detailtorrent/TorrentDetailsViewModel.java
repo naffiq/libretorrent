@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2019-2022 Yaroslav Pronin <proninyaroslav@mail.ru>
+ * Copyright (C) 2026 naffiq (github.com/naffiq)
  *
  * This file is part of LibreTorrent.
  *
@@ -26,6 +27,7 @@ import android.util.Log;
 import android.webkit.MimeTypeMap;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.content.FileProvider;
 import androidx.core.util.Pair;
 import androidx.databinding.Observable;
@@ -63,6 +65,7 @@ import org.proninyaroslav.libretorrent.core.storage.TorrentRepository;
 import org.proninyaroslav.libretorrent.core.system.FileSystemFacade;
 import org.proninyaroslav.libretorrent.core.system.SystemFacadeHelper;
 import org.proninyaroslav.libretorrent.core.utils.TorrentContentFileTreeUtils;
+import org.proninyaroslav.libretorrent.core.utils.MediaFileType;
 import org.proninyaroslav.libretorrent.core.utils.Utils;
 import org.proninyaroslav.libretorrent.ui.FileListState;
 
@@ -439,10 +442,68 @@ public class TorrentDetailsViewModel extends ViewModel {
     }
 
     public String getStreamUrl(int fileIndex) {
-        String hostname = pref.streamingHostname();
-        int port = pref.streamingPort();
+        return getStreamUrl(pref.streamingHostname(), fileIndex);
+    }
 
-        return TorrentStreamServer.makeStreamUrl(hostname, port, torrentId, fileIndex);
+    private String getStreamUrl(String hostname, int fileIndex) {
+        var file = leafByIndex(fileIndex);
+
+        return TorrentStreamServer.makeStreamUrl(
+                hostname,
+                pref.streamingPort(),
+                torrentId,
+                fileIndex,
+                file == null ? null : file.getName()
+        );
+    }
+
+    public boolean isStreamingEnabled() {
+        return pref.enableStreaming();
+    }
+
+    public boolean isFileDownloaded(int fileIndex) {
+        var file = leafByIndex(fileIndex);
+
+        return file != null && file.getReceivedBytes() >= file.size();
+    }
+
+    /*
+     * Make sure that the file is being downloaded and return an intent to watch it in the meantime
+     */
+    @Nullable
+    public Intent startStreaming(int fileIndex) {
+        var file = leafByIndex(fileIndex);
+        if (file == null) {
+            return null;
+        }
+        String hostname = pref.streamingHostname();
+        /* The server listens on all interfaces, but it isn't an address to connect to */
+        if (hostname.equals("0.0.0.0") || hostname.equals("::")) {
+            hostname = "127.0.0.1";
+        }
+        String url = getStreamUrl(hostname, fileIndex);
+        if (url == null) {
+            return null;
+        }
+
+        if (file.getFilePriority().getType() == FilePriority.Type.IGNORE) {
+            applyPriorityByIndex(
+                    Collections.singletonList(fileIndex),
+                    new FilePriority(FilePriority.Type.NORMAL)
+            );
+        }
+        engine.resumeForStreaming(torrentId);
+
+        return makePlayerIntent(file.getName(), Uri.parse(url));
+    }
+
+    public Intent makePlayerIntent(@NonNull String fileName, @NonNull Uri uri) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, MediaFileType.of(fileName));
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.putExtra("title", fileName); /* VLC, MX Player */
+
+        return intent;
     }
 
     public void deleteTrackers(@NonNull List<String> urls) {

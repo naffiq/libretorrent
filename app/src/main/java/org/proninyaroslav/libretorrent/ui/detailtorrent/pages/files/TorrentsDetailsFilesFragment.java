@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2016-2025 Yaroslav Pronin <proninyaroslav@mail.ru>
  * Copyright (C) 2026 Yaroslav Pronin <proninyaroslav@gmail.com>
+ * Copyright (C) 2026 naffiq (github.com/naffiq)
  *
  * This file is part of LibreTorrent.
  *
@@ -20,6 +21,7 @@
 
 package org.proninyaroslav.libretorrent.ui.detailtorrent.pages.files;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -37,6 +39,7 @@ import android.view.inputmethod.InputMethodManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.view.ActionMode;
 import androidx.databinding.DataBindingUtil;
@@ -59,6 +62,7 @@ import org.proninyaroslav.libretorrent.core.model.filetree.FilePriority;
 import org.proninyaroslav.libretorrent.core.sorting.BaseSorting;
 import org.proninyaroslav.libretorrent.core.sorting.FileTreeSorting;
 import org.proninyaroslav.libretorrent.core.utils.BindingAdapterUtils;
+import org.proninyaroslav.libretorrent.core.utils.MediaFileType;
 import org.proninyaroslav.libretorrent.core.utils.Utils;
 import org.proninyaroslav.libretorrent.core.utils.WindowInsetsSide;
 import org.proninyaroslav.libretorrent.databinding.FragmentTorrentDetailsFilesBinding;
@@ -89,6 +93,7 @@ public class TorrentsDetailsFilesFragment extends Fragment
     private static final String SELECTION_TRACKER_ID = "selection_tracker_0";
     private static final String KEY_CHANGE_PRIORITY_DIALOG_REQUEST = TAG + "_change_priority_dialog";
     private static final long SEARCH_DEBOUNCE_MS = 200;
+    private static final String VLC_PACKAGE = "org.videolan.vlc";
 
     private AppCompatActivity activity;
     private FragmentTorrentDetailsFilesBinding binding;
@@ -411,7 +416,9 @@ public class TorrentsDetailsFilesFragment extends Fragment
 
     @Override
     public void onItemClicked(@NonNull TorrentContentFileItem item) {
-        if (item.path != null) {
+        if (item.isFile && MediaFileType.of(item.name) != null) {
+            watchFile(item);
+        } else if (item.path != null) {
             /* Flattened search result: always a file */
             openFile(item);
         } else if (item.name.equals(BencodeFileTree.PARENT_DIR)) {
@@ -434,6 +441,11 @@ public class TorrentsDetailsFilesFragment extends Fragment
         updateFileSize();
     }
 
+    @Override
+    public void onWatchClicked(@NonNull TorrentContentFileItem item) {
+        watchFile(item);
+    }
+
     private void setActionModeTitle(int itemCount) {
         actionMode.setTitle(String.valueOf(itemCount));
     }
@@ -443,17 +455,24 @@ public class TorrentsDetailsFilesFragment extends Fragment
         public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
             MenuItem shareStreamUrl = menu.findItem(R.id.share_stream_url_menu);
             shareStreamUrl.setVisible(false);
+            MenuItem watch = menu.findItem(R.id.watch_menu);
+            watch.setVisible(false);
 
             Selection<TorrentContentFileItem> selection = selectionTracker.getSelection();
             if (selection.size() != 1) {
                 return true;
             }
             Iterator<TorrentContentFileItem> it = selection.iterator();
-            if (it.hasNext() && !it.next().isFile) {
+            if (!it.hasNext()) {
+                return true;
+            }
+            var item = it.next();
+            if (!item.isFile) {
                 return true;
             }
 
             shareStreamUrl.setVisible(true);
+            watch.setVisible(MediaFileType.of(item.name) != null);
 
             return true;
         }
@@ -471,6 +490,12 @@ public class TorrentsDetailsFilesFragment extends Fragment
             int itemId = item.getItemId();
             if (itemId == R.id.change_priority_menu) {
                 showPriorityDialog();
+            } else if (itemId == R.id.watch_menu) {
+                var it = selectionTracker.getSelection().iterator();
+                if (it.hasNext()) {
+                    watchFile(it.next());
+                }
+                mode.finish();
             } else if (itemId == R.id.share_stream_url_menu) {
                 shareStreamUrl();
                 mode.finish();
@@ -555,6 +580,41 @@ public class TorrentsDetailsFilesFragment extends Fragment
         startActivity(Intent.createChooser(sharingIntent, getString(R.string.share_via)));
     }
 
+    /*
+     * A downloaded file is opened from the storage, any other one is streamed while it's downloading
+     */
+    private void watchFile(TorrentContentFileItem item) {
+        if (viewModel.isFileDownloaded(item.index)) {
+            disposables.add(viewModel.getFilePathByIndex(item.index)
+                    .subscribeOn(Schedulers.io())
+                    .observeOn(AndroidSchedulers.mainThread())
+                    .subscribe(
+                            (path) -> startPlayer(viewModel.makePlayerIntent(item.name, path)),
+                            this::handleOpenFileError
+                    ));
+            return;
+        }
+        if (!viewModel.isStreamingEnabled()) {
+            showMessage(R.string.watch_streaming_disabled);
+            return;
+        }
+        var intent = viewModel.startStreaming(item.index);
+        if (intent == null) {
+            showMessage(R.string.unable_to_open_file);
+            return;
+        }
+        startPlayer(intent);
+    }
+
+    private void startPlayer(Intent intent) {
+        try {
+            startActivity(new Intent(intent).setPackage(VLC_PACKAGE));
+        } catch (ActivityNotFoundException e) {
+            /* VLC isn't installed, any other player will do */
+            startActivity(Intent.createChooser(intent, getString(R.string.open_using)));
+        }
+    }
+
     private void openFile(TorrentContentFileItem item) {
         var pathSingle = item.path != null
                 ? viewModel.getFilePathByIndex(item.index)
@@ -579,10 +639,14 @@ public class TorrentsDetailsFilesFragment extends Fragment
 
     private void handleOpenFileError(Throwable err) {
         Log.e(TAG, "Unable to open file: " + Log.getStackTraceString(err));
+        showMessage(R.string.unable_to_open_file);
+    }
+
+    private void showMessage(@StringRes int message) {
         Snackbar.make(
                 activity,
                 binding.coordinatorLayout,
-                getString(R.string.unable_to_open_file),
+                getString(message),
                 Snackbar.LENGTH_SHORT
         ).show();
     }
