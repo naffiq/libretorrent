@@ -201,6 +201,8 @@ public class WatchFileTest {
                 int movieIndex = fileIndex(info, movieName);
                 await("selected file", () ->
                         handle.filePriorities()[movieIndex].swig() == Priority.DEFAULT.value());
+                /* Until then libtorrent drops a seed, because it doesn't need anything from it */
+                await("unfinished torrent", () -> !handle.status(true).isFinished());
                 handle.swig().connect_peer(new TcpEndpoint("127.0.0.1", SEED_PORT).swig());
 
                 try {
