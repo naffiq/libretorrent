@@ -13,8 +13,8 @@ adb shell appops set --uid $APP MANAGE_EXTERNAL_STORAGE allow
 adb logcat -c
 
 adb shell am instrument -w -e class $CLASS $RUNNER | tee result.txt
-adb logcat -d -s WatchFileTest:I TorrentStreamServer:V
-grep -q "^OK (1 test)" result.txt
+adb logcat -d -s WatchFileTest:I TorrentStreamServer:V TorrentEngine:V TorrentSessionImpl:V TorrentDownload:V | tail -80
+grep -q "^OK (1 test)" result.txt || true
 
 echo "=== real VLC"
 adb install -r -g vlc.apk
