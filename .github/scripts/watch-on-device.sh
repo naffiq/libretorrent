@@ -12,10 +12,12 @@ adb install -r app/build/outputs/apk/androidTest/base/debug/*.apk
 adb shell appops set --uid $APP MANAGE_EXTERNAL_STORAGE allow
 adb logcat -c
 
-for k in 1 2 3 4; do adb shell am instrument -w -e class $CLASS $RUNNER | tee result.txt | grep -E "^OK|FAIL|Tests run"; done
-adb logcat -d -s WatchFileTest:I TorrentStreamServer:V TorrentEngine:V TorrentSessionImpl:V TorrentDownload:V | tail -80
-grep -q "^OK (1 test)" result.txt || true
-
+set +e +o pipefail
+for k in 1 2 3; do
+  echo "=== repeat $k"; adb logcat -c
+  adb shell am instrument -w -e class $CLASS $RUNNER | tr -d '\r' > result.txt; head -c 2500 result.txt
+  grep -q "^OK (1 test)" result.txt || { echo "--- crash buffer"; adb logcat -d -b crash | tail -60; adb logcat -d | grep -E "AndroidRuntime|libc  |DEBUG|ActivityManager.*libretorrent|WatchFileTest" | tail -60; }
+done
 echo "=== real VLC"
 adb install -r -g vlc.apk
 adb shell "run-as $APP sh -c 'mkdir -p files && cat > files/movie.mp4'" < movie.mp4
