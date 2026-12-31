@@ -203,7 +203,9 @@ public class WatchFileTest {
                         handle.filePriorities()[movieIndex].swig() == Priority.DEFAULT.value());
                 /* Until then libtorrent drops a seed, because it doesn't need anything from it */
                 await("unfinished torrent", () -> !handle.status(true).isFinished());
-                handle.swig().connect_peer(new TcpEndpoint("127.0.0.1", SEED_PORT).swig());
+                seed.find(info.infoHash()).swig().connect_peer(
+                        new TcpEndpoint("127.0.0.1", session.getListenPort()).swig());
+                await("connected seed", () -> handle.status(true).numPeers() > 0);
 
                 try {
                     Log.i(TAG, "JNA " + com.sun.jna.Native.VERSION + " " + new com.sun.jna.Memory(4).getByteArray(0, 4).length);
@@ -247,7 +249,12 @@ public class WatchFileTest {
                     }
                 }
             } catch (Throwable e) {
-                Log.e(TAG, "Test failed", e);
+                var handle = session.find(info.infoHash());
+                Log.e(TAG, "Test failed, " + (handle == null ? "no torrent"
+                        : "progress " + handle.status(true).progress()
+                        + ", peers " + handle.status(true).numPeers()
+                        + ", state " + handle.status(true).state()
+                        + ", priorities " + Arrays.toString(handle.piecePriorities())), e);
                 throw e;
             } finally {
                 if (monitorAdded) {
@@ -270,7 +277,9 @@ public class WatchFileTest {
         var settings = new SettingsPack().listenInterfaces("127.0.0.1:" + SEED_PORT);
         for (var option : new settings_pack.bool_types[]{
                 settings_pack.bool_types.enable_dht, settings_pack.bool_types.enable_lsd,
-                settings_pack.bool_types.enable_upnp, settings_pack.bool_types.enable_natpmp}) {
+                settings_pack.bool_types.enable_upnp, settings_pack.bool_types.enable_natpmp,
+                settings_pack.bool_types.enable_outgoing_utp,
+                settings_pack.bool_types.enable_incoming_utp}) {
             settings.setBoolean(option.swigValue(), false);
         }
 
